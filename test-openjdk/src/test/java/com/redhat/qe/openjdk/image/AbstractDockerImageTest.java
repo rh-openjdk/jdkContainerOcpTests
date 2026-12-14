@@ -157,15 +157,27 @@ public abstract class AbstractDockerImageTest extends OpenJDKTestParent {
 		}
 	}
 
+	/** The only repository file a released UBI-based image is meant to expose. */
+	private static final String UBI_REPO = "ubi.repo";
+
+	/**
+	 * Empty leftover of a Brew/OSBS build: subscription-manager creates it while enabling the repos
+	 * the JDK is installed from, and is itself removed afterwards. It is owned by no package, is
+	 * zero bytes, and is therefore optional - Konflux builds do not run subscription-manager at all,
+	 * so they simply do not have it. Its presence is a property of the build pipeline, not of the
+	 * RHEL version.
+	 */
+	private static final String REDHAT_REPO = "redhat.repo";
+
 	@Test
 	public void illegalRepositoriesTest() {
-		if (OpenJDKTestConfig.isRHEL10()) {
-			// UBI 10 no longer ships redhat.repo in the base image.
-			LOGGER.info("DockerImageTest:illegalRepositoriesTest::This test is checking against UBI10 image." );
-			Assertions.assertThat(content.listDirContent("/etc/yum.repos.d/")).containsExactly("ubi.repo");
-		} else if (OpenJDKTestConfig.isRHEL8() || OpenJDKTestConfig.isRHEL9()) {
-			LOGGER.info("DockerImageTest:illegalRepositoriesTest::This test is checking against UBI8 or UBI9 image." );
-			Assertions.assertThat(content.listDirContent("/etc/yum.repos.d/")).containsExactly("redhat.repo", "ubi.repo");
+		if (OpenJDKTestConfig.isRHEL8() || OpenJDKTestConfig.isRHEL9() || OpenJDKTestConfig.isRHEL10()) {
+			LOGGER.info("DockerImageTest:illegalRepositoriesTest::This test is checking against a UBI-based image." );
+			// The image has to expose ubi.repo and must not leak any repository beyond the known-good
+			// set, but redhat.repo is allowed rather than required - see REDHAT_REPO.
+			Assertions.assertThat(content.listDirContent("/etc/yum.repos.d/"))
+					.contains(UBI_REPO)
+					.isSubsetOf(UBI_REPO, REDHAT_REPO);
 		} else {
 			LOGGER.info("DockerImageTest:illegalRepositoriesTest::This test is checking against a Rhel7-based image." );
 			Assertions.assertThat(content.listDirContent("/etc/yum.repos.d/")).isEmpty();
