@@ -2,6 +2,8 @@ package com.redhat.qe.openjdk;
 
 import org.apache.commons.lang3.StringUtils;
 
+import com.redhat.qe.openjdk.util.OpenShiftSafeImage;
+
 import cz.xtf.core.config.XTFConfig;
 import cz.xtf.core.image.Image;
 import cz.xtf.core.image.Product;
@@ -14,8 +16,14 @@ public class OpenJDKTestConfig {
 		return Products.resolve("openjdk");
 	}
 
+	/**
+	 * The image under test. The pull spec ({@link Image#getUrl()}) is always the one configured in
+	 * {@code global-test.properties}; it is only wrapped so that OpenShift object names derived from
+	 * it stay legal for pull specs with a nested namespace and/or a digest reference, such as the
+	 * Konflux ones. See {@link OpenShiftSafeImage}.
+	 */
 	public static Image image() {
-		return product().image();
+		return OpenShiftSafeImage.of(product().image());
 	}
 
 	public static String getProductVersion() {

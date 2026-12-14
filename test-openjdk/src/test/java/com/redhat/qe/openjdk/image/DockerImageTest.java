@@ -111,8 +111,9 @@ public class DockerImageTest extends AbstractDockerImageTest {
 	@Test
 	public void testExposedTcpPorts() {
 		// Port 8778 is from Jolokia and this has been pulled from the JDK17 containers.
-		// This port has also been removed from the ubi9 images.
-		if ( OpenJDKTestConfig.isOpenJDK17() || OpenJDKTestConfig.isOpenJDK21() || OpenJDKTestConfig.isRHEL9()) {
+		// This port has also been removed from the ubi9 and ubi10 images.
+		if ( OpenJDKTestConfig.isOpenJDK17() || OpenJDKTestConfig.isOpenJDK21() || OpenJDKTestConfig.isOpenJDK25()
+				|| OpenJDKTestConfig.isRHEL9() || OpenJDKTestConfig.isRHEL10()) {
 			Assertions.assertThat(metadata.exposedPorts("tcp")).containsOnly(8080, 8443);
 		} else {
     		Assertions.assertThat(metadata.exposedPorts("tcp")).containsOnly(8080, 8443, 8778);
@@ -154,7 +155,9 @@ public class DockerImageTest extends AbstractDockerImageTest {
 		} else if (OpenJDKTestConfig.isOpenJDK17() || OpenJDKTestConfig.isOpenJDK21() || OpenJDKTestConfig.isOpenJDK25()) {
 			result = content.shell().execute("cat", "/usr/lib/jvm/jre/conf/security/java.security").getOutput();
 		}
-		if (!OpenJDKTestConfig.isOpenJDK25()) {
+		// JDK 25 dropped the downstream urandom change; on RHEL 10 the JDK keeps the upstream
+		// /dev/random default for every version.
+		if (!OpenJDKTestConfig.isOpenJDK25() && !OpenJDKTestConfig.isRHEL10()) {
 			Assertions.assertThat(result).containsPattern(
 					Pattern.compile("^securerandom.source=file:/dev/urandom$", Pattern.MULTILINE));
 		}
@@ -243,13 +246,16 @@ public class DockerImageTest extends AbstractDockerImageTest {
 		} else {
 			result.put("HOME", "/home/jboss");
 		}
+		// The UBI 10 images point JAVA_HOME at the versioned JDK directory itself
+		// (/usr/lib/jvm/java-<version>-openjdk) instead of the /usr/lib/jvm/java-<version> alias.
+		final String javaHomeSuffix = OpenJDKTestConfig.isRHEL10() ? "-openjdk" : "";
 		// Supported versions of OpenJDK 8,11, 17, 21, 25
 		if (OpenJDKTestConfig.isOpenJDK21()) {
-			result.put("JAVA_HOME", "/usr/lib/jvm/java-21");
+			result.put("JAVA_HOME", "/usr/lib/jvm/java-21" + javaHomeSuffix);
 		} else if (OpenJDKTestConfig.isOpenJDK17()) {
-			result.put("JAVA_HOME", "/usr/lib/jvm/java-17");
+			result.put("JAVA_HOME", "/usr/lib/jvm/java-17" + javaHomeSuffix);
 		} else if (OpenJDKTestConfig.isOpenJDK25()) {
-			result.put("JAVA_HOME", "/usr/lib/jvm/java-25");
+			result.put("JAVA_HOME", "/usr/lib/jvm/java-25" + javaHomeSuffix);
 		} else {
 			result.put("JAVA_HOME", OpenJDKTestConfig.isOpenJDK11() ? "/usr/lib/jvm/java-11" : "/usr/lib/jvm/java-1.8.0");
 		}

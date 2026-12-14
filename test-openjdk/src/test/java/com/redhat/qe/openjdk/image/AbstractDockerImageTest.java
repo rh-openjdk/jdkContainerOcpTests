@@ -99,22 +99,59 @@ public abstract class AbstractDockerImageTest extends OpenJDKTestParent {
 		openShift.clean().waitFor();
 	}
 
+	/** What rpm prints for a signature tag that is not present on the package. */
+	private static final String NO_RPM_SIGNATURE = "(none)";
+
+	/**
+	 * Lists the installed RPMs together with their signature.
+	 *
+	 * <p>
+	 * {@link ImageContent#rpms()} parses {@code rpm -qa --info} line by line, which no longer works on
+	 * RHEL 10: its rpm prints an empty {@code Signature   :} header followed by the actual signatures
+	 * on continuation lines, so every package ends up looking unsigned. Query the tags directly
+	 * instead - the format is identical on UBI 8, 9 and 10.
+	 *
+	 * <p>
+	 * A package carries its signature in exactly one of two tags, never in both: {@code SIGPGP} (the
+	 * older whole-file signature) or {@code RSAHEADER} (the header-only signature). Both UBI 8 and
+	 * UBI 9 already mix the two, UBI 10 just shifts the ratio further towards {@code RSAHEADER}, so
+	 * read both tags and keep whichever one is set.
+	 */
+	private static List<ImageContent.RpmPackage> installedRpms() {
+		return content.shell()
+				.executeWithBash("rpm -qa --qf '%{NAME}|%{VERSION}|%{RELEASE}|%{SIGPGP:pgpsig}|%{RSAHEADER:pgpsig}\\n'")
+				.getOutputAsList().stream()
+				.map(line -> line.split("\\|", -1))
+				.filter(parts -> parts.length == 5)
+				.map(parts -> new ImageContent.RpmPackage(parts[0], parts[1], parts[2],
+						NO_RPM_SIGNATURE.equals(parts[3]) ? parts[4] : parts[3]))
+				.collect(Collectors.toList());
+	}
+
 	@Test
 	public void packageSigningTest() {
 		// https://access.redhat.com/security/team/key
-		List<ImageContent.RpmPackage> unsignedRpms = content.rpms().stream().filter(rpm -> !rpm.getSignature().endsWith(RED_HAT_RELEASE_KEY_2)).collect(Collectors.toList());
+		List<ImageContent.RpmPackage> unsignedRpms = installedRpms().stream().filter(rpm -> !rpm.getSignature().endsWith(RED_HAT_RELEASE_KEY_2)).collect(Collectors.toList());
 
 		if(unsignedRpms.size() > 0) {
-			Assertions.assertThat(unsignedRpms).hasSize(2);
-			if (OpenJDKTestConfig.isRHEL9()){
-				Assertions.assertThat(unsignedRpms.stream().map(x -> x.getName() + "-" + x.getVersion() + "-" + x.getRelease()))
+			List<String> unsignedNvrs = unsignedRpms.stream().map(x -> x.getName() + "-" + x.getVersion() + "-" + x.getRelease()).collect(Collectors.toList());
+			if (OpenJDKTestConfig.isRHEL10()) {
+				// UBI 10 ships a third key on top of the ones known from UBI 9.
+				Assertions.assertThat(unsignedNvrs)
+						.containsExactlyInAnyOrder("gpg-pubkey-05707a62-68e6a1f3", "gpg-pubkey-5a6340b3-6229229e",
+								ImageContent.RED_HAT_RELEASE_KEY_2_RPM);
+			} else if (OpenJDKTestConfig.isRHEL9()){
+				Assertions.assertThat(unsignedRpms).hasSize(2);
+				Assertions.assertThat(unsignedNvrs)
 						.containsExactlyInAnyOrder("gpg-pubkey-5a6340b3-6229229e", ImageContent.RED_HAT_RELEASE_KEY_2_RPM);
 			}
 			else if (OpenJDKTestConfig.isRHEL8()) {
-				Assertions.assertThat(unsignedRpms.stream().map(x -> x.getName() + "-" + x.getVersion() + "-" + x.getRelease()))
+				Assertions.assertThat(unsignedRpms).hasSize(2);
+				Assertions.assertThat(unsignedNvrs)
 						.containsExactlyInAnyOrder("gpg-pubkey-d4082792-5b32db75", ImageContent.RED_HAT_RELEASE_KEY_2_RPM);
 			} else {
-				Assertions.assertThat(unsignedRpms.stream().map(x -> x.getName() + "-" + x.getVersion() + "-" + x.getRelease()))
+				Assertions.assertThat(unsignedRpms).hasSize(2);
+				Assertions.assertThat(unsignedNvrs)
 						.containsExactlyInAnyOrder(ImageContent.RED_HAT_AUXILIARY_KEY_RPM, ImageContent.RED_HAT_RELEASE_KEY_2_RPM);
 			}
 		}
@@ -122,7 +159,11 @@ public abstract class AbstractDockerImageTest extends OpenJDKTestParent {
 
 	@Test
 	public void illegalRepositoriesTest() {
-		if (OpenJDKTestConfig.isRHEL8() || OpenJDKTestConfig.isRHEL9()) {
+		if (OpenJDKTestConfig.isRHEL10()) {
+			// UBI 10 no longer ships redhat.repo in the base image.
+			LOGGER.info("DockerImageTest:illegalRepositoriesTest::This test is checking against UBI10 image." );
+			Assertions.assertThat(content.listDirContent("/etc/yum.repos.d/")).containsExactly("ubi.repo");
+		} else if (OpenJDKTestConfig.isRHEL8() || OpenJDKTestConfig.isRHEL9()) {
 			LOGGER.info("DockerImageTest:illegalRepositoriesTest::This test is checking against UBI8 or UBI9 image." );
 			Assertions.assertThat(content.listDirContent("/etc/yum.repos.d/")).containsExactly("redhat.repo", "ubi.repo");
 		} else {
